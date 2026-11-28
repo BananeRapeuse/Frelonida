@@ -39,6 +39,7 @@
 *.obj
 *.exp
 *.ilk
+*.bat
 
 # Console packages and containers
 *.xvd
