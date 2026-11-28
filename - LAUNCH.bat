@@ -1,1 +1,0 @@
-powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe "G:\GTAVI-Xbox\GTA6.Xbox.v1.0.2.1-CYBERLEEK\game_scarlett_master.exe"
