@@ -53,6 +53,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_JOIN_COPIES", "1"),
     ("VICTORY_CARD_STEPS", "2"),
     ("VICTORY_CARD_AWAKE", "1"),
+    ("VICTORY_CARD_COMPARE_EVERY", "30"),
     ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
     ("VICTORY_INDIRECT_WINDOW", "1"),
     ("VICTORY_INDIRECT_BATCH", "2"),
@@ -259,13 +260,19 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         }
     }
     let (mut dlss_on, mut framegen_x) = (false, None);
-    if dlss != "off"
+    let wants_streamline = dlss != "off" || framegen || !o.no_framegen_ready;
+    if wants_streamline
         && let Some(dir) = streamline
     {
-        dlss_on = true;
-        set("VICTORY_DLSS", "1");
-        set("VICTORY_DLSS_MODE", dlss);
         set("VICTORY_STREAMLINE_DIR", &dir.to_string_lossy());
+        if dlss != "off" {
+            dlss_on = true;
+            set("VICTORY_DLSS", "1");
+            set("VICTORY_DLSS_MODE", dlss);
+        } else {
+            // Frame generation without DLSS upscaling keeps native 1.0x scale on the FidelityFX path.
+            set("VICTORY_DLSS_MODE", "dlaa");
+        }
         if framegen {
             framegen_x = Some(times);
         } else if !o.no_framegen_ready {
@@ -274,10 +281,6 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
         if let Some(x) = framegen_x {
             set("VICTORY_FRAMEGEN", "1");
             set("VICTORY_FRAMEGEN_X", &x.to_string());
-            // Frame generation takes 1.5 to 2 GB of the card's memory, which the layer
-            // otherwise fills with textures: on from the start it is left a fifth of the
-            // budget; ready but off, a little less is held back.
-            set("VICTORY_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
         }
     }
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
@@ -699,7 +702,13 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
         .find(|(k, _)| k == "VICTORY_MENU_DLSS")
         .map_or(o.dlss.as_str(), |(_, v)| v.as_str())
         != "off";
-    if wants_dlss && streamline_dir(&here).is_none() {
+    let wants_fg = menu
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "VICTORY_MENU_FRAMEGEN")
+        .and_then(|(_, v)| v.parse::<u32>().ok())
+        .map_or(o.framegen.is_some(), |n| (1..=6).contains(&n));
+    if (wants_dlss || wants_fg) && streamline_dir(&here).is_none() {
         offer_dlss();
     }
     let streamline = streamline_dir(&here);
@@ -811,9 +820,9 @@ mod tests {
         assert_eq!(get("VICTORY_NATIVE_1440P"), Some("1"));
         assert_eq!((get("VICTORY_DLSS"), get("VICTORY_DLSS_MODE")), (Some("1"), Some("quality")));
         assert_eq!(get("VICTORY_STREAMLINE_DIR"), Some(r"C:\nvidia"));
-        // frame generation ready, off, with a little memory held back for it
+        // frame generation ready, off; texture room budget is left to resource::room_percent
         assert_eq!((get("VICTORY_FRAMEGEN"), get("VICTORY_FRAMEGEN_X")), (Some("1"), Some("0")));
-        assert_eq!(get("VICTORY_TEXTURE_ROOM_PERCENT"), Some("86"));
+        assert_eq!(get("VICTORY_TEXTURE_ROOM_PERCENT"), None);
         assert_eq!(get("VICTORY_FRAME_INTERVAL_US"), Some("1000"));
         assert_eq!((get("VICTORY_MENU_DLSS"), get("VICTORY_MENU_FRAMEGEN")), (Some("quality"), Some("0")));
         assert_eq!((get("VICTORY_MENU_CONSOLE"), get("VICTORY_MENU_FPS")), (Some("series-x"), Some("1000")));
@@ -840,7 +849,7 @@ mod tests {
         // the Series S profile has no picture size of its own
         assert_eq!(get("VICTORY_NATIVE_1440P"), None);
         assert_eq!((get("VICTORY_DLSS_MODE"), get("VICTORY_FRAMEGEN_X")), (Some("performance"), Some("6")));
-        assert_eq!(get("VICTORY_TEXTURE_ROOM_PERCENT"), Some("80"));
+        assert_eq!(get("VICTORY_TEXTURE_ROOM_PERCENT"), None);
         assert_eq!(get("VICTORY_FRAME_INTERVAL_US"), Some("16667"));
         // a switch with a value is set, an empty one unset; the menu's own choices are not switches
         assert_eq!((get("VICTORY_AMBIENT"), get("VICTORY_EARLY_DEPTH")), (Some("0.5"), None));
@@ -856,8 +865,10 @@ mod tests {
         let (s, _) = settings(&o, &[], Some(Path::new("x")));
         let get = |k: &str| s.get(k).map(String::as_str);
         assert_eq!((get("VICTORY_RENDER_1080P"), get("VICTORY_NATIVE_1440P")), (Some("1"), None));
-        // no DLSS, so no frame generation either
-        assert_eq!((get("VICTORY_DLSS"), get("VICTORY_FRAMEGEN")), (None, None));
+        // DLSS off still allows frame generation using native 1.0x FidelityFX scale
+        assert_eq!(get("VICTORY_DLSS"), None);
+        assert_eq!(get("VICTORY_DLSS_MODE"), Some("dlaa"));
+        assert_eq!((get("VICTORY_FRAMEGEN"), get("VICTORY_FRAMEGEN_X")), (Some("1"), Some("4")));
         assert_eq!(get("VICTORY_FRAME_INTERVAL_US"), Some("33333"));
         assert_eq!((get("VICTORY_AMBIENT"), get("VICTORY_NEW")), (Some("0"), Some("2")));
     }
